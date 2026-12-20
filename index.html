@@ -671,6 +671,12 @@
   }
 }
 
+  .login-group select {
+    width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px;
+    font-size: 14px; color: #0f172a; background: #ffffff; box-sizing: border-box;
+  }
+  .login-group select:focus { outline: none; border-color: #0d9488; box-shadow: 0 0 0 2px rgba(13, 148, 136, 0.15); }
+
   /* ---- Scanner de QR code (connexion) ---- */
   .qr-scan-btn {
     width: 100%; padding: 11px; margin-bottom: 6px; background: #ffffff; color: #0d9488;
@@ -709,6 +715,11 @@
     <button type="button" id="btnScanQr" class="qr-scan-btn">📷 Scanner un QR code de connexion</button>
     <div id="qrNote" class="qr-note"></div>
 
+    <div class="login-group" id="deviceGroup" style="display:none;">
+      <label for="deviceSelect">Mes couveuses</label>
+      <select id="deviceSelect" onchange="onDeviceSelect()"></select>
+    </div>
+
     <div class="login-group">
       <label for="brokerUrl">Adresse du broker </label>
       <input id="brokerUrl" type="url" placeholder="wss://votre-broker.s1.eu.hivemq.cloud:8884/mqtt" required>
@@ -734,7 +745,7 @@
         <input id="rememberCreds" type="checkbox">
         <span>Enregistrer les paramètres sur ce navigateur</span>
       </label>
-      <button type="button" id="btnClearSaved" class="clear-saved-btn" style="display:none;" onclick="clearSavedSettings()">Effacer</button>
+      <button type="button" id="btnClearSaved" class="clear-saved-btn" style="display:none;" onclick="clearSavedSettings()">Effacer cette couveuse</button>
     </div>
 
     <button id="btnConnectBroker" type="submit" class="login-btn">Se connecter à la couveuse</button>
@@ -1238,44 +1249,123 @@ function stopDirectRegulation() {
 }
 
 
-function loadSavedSettings() {
+const DEVICES_KEY = "couveuse_mqtt_devices_v2";
+
+function readDevices() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
-    const saved = JSON.parse(raw);
-    if (saved && typeof saved === "object") {
-      if (saved.url)    document.getElementById("brokerUrl").value   = saved.url;
-      if (saved.prefix) document.getElementById("broodPrefix").value = saved.prefix;
-      if (saved.user)   document.getElementById("brokerUser").value  = saved.user;
-      if (saved.pass)   document.getElementById("brokerPass").value  = saved.pass;
-      document.getElementById("rememberCreds").checked = true;
-      document.getElementById("btnClearSaved").style.display = "inline";
+    const raw = localStorage.getItem(DEVICES_KEY);
+    if (raw) {
+      const o = JSON.parse(raw);
+      if (o && Array.isArray(o.list)) {
+        return { list: o.list.filter(d => d && d.url && d.prefix), last: o.last || "" };
+      }
+    }
+    // Migration de l'ancien format (une seule couveuse)
+    const old = localStorage.getItem(STORAGE_KEY);
+    if (old) {
+      const s = JSON.parse(old);
+      if (s && s.url && s.prefix) {
+        const m = { list: [{ name: s.prefix, url: s.url, prefix: s.prefix, user: s.user || "", pass: s.pass || "" }], last: s.prefix };
+        localStorage.setItem(DEVICES_KEY, JSON.stringify(m));
+        localStorage.removeItem(STORAGE_KEY);
+        return m;
+      }
     }
   } catch (e) {
     console.warn("Lecture localStorage impossible :", e);
   }
+  return { list: [], last: "" };
+}
+
+function writeDevices(m) {
+  try { localStorage.setItem(DEVICES_KEY, JSON.stringify(m)); }
+  catch (e) { console.warn("Sauvegarde localStorage impossible :", e); }
+}
+
+function fillFieldsFromDevice(d) {
+  document.getElementById("brokerUrl").value   = d.url   || "";
+  document.getElementById("broodPrefix").value = d.prefix || "";
+  document.getElementById("brokerUser").value  = d.user  || "";
+  document.getElementById("brokerPass").value  = d.pass  || "";
+}
+
+// Reconstruit la liste déroulante ; selectedPrefix = couveuse à présélectionner ("" = nouvelle)
+function refreshDeviceUi(selectedPrefix) {
+  const m = readDevices();
+  const sel = document.getElementById("deviceSelect");
+  const group = document.getElementById("deviceGroup");
+  sel.innerHTML = "";
+  const first = document.createElement("option");
+  first.value = ""; first.textContent = "— Nouvelle couveuse —";
+  sel.appendChild(first);
+  m.list.forEach(d => {
+    const o = document.createElement("option");
+    o.value = d.prefix;
+    o.textContent = (d.name && d.name !== d.prefix) ? `${d.name} (${d.prefix})` : d.prefix;
+    sel.appendChild(o);
+  });
+  group.style.display = m.list.length ? "" : "none";
+  const exists = m.list.some(d => d.prefix === selectedPrefix);
+  sel.value = exists ? selectedPrefix : "";
+  document.getElementById("btnClearSaved").style.display = exists ? "inline" : "none";
+}
+
+function onDeviceSelect() {
+  const v = document.getElementById("deviceSelect").value;
+  const m = readDevices();
+  const d = m.list.find(x => x.prefix === v);
+  if (d) {
+    fillFieldsFromDevice(d);
+    document.getElementById("rememberCreds").checked = true;
+  } else {
+    // nouvelle couveuse : on garde l'adresse du broker, on vide le reste
+    document.getElementById("broodPrefix").value = "";
+    document.getElementById("brokerUser").value = "";
+    document.getElementById("brokerPass").value = "";
+  }
+  document.getElementById("btnClearSaved").style.display = d ? "inline" : "none";
+}
+
+function loadSavedSettings() {
+  const m = readDevices();
+  if (!m.list.length) { refreshDeviceUi(""); return; }
+  const d = m.list.find(x => x.prefix === m.last) || m.list[0];
+  fillFieldsFromDevice(d);
+  document.getElementById("rememberCreds").checked = true;
+  refreshDeviceUi(d.prefix);
 }
 
 function saveSettingsToBrowser(url, prefix, user, pass) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ url, prefix, user, pass }));
-    document.getElementById("btnClearSaved").style.display = "inline";
+    const m = readDevices();
+    const pend = window.__pendingDevice;
+    const i = m.list.findIndex(x => x.prefix === prefix);
+    const prevName = i >= 0 ? m.list[i].name : "";
+    const name = (pend && pend.prefix === prefix && pend.name) ? pend.name : (prevName || prefix);
+    const dev = { name, url, prefix, user, pass };
+    if (i >= 0) m.list[i] = dev; else m.list.push(dev);
+    m.last = prefix;
+    writeDevices(m);
+    refreshDeviceUi(prefix);
   } catch (e) {
     console.warn("Sauvegarde localStorage impossible :", e);
   }
 }
 
+// Efface uniquement la couveuse correspondant au préfixe affiché
 function clearSavedSettings() {
-  try {
-    localStorage.removeItem(STORAGE_KEY);
-  } catch (e) {}
+  const prefix = document.getElementById("broodPrefix").value.trim();
+  const m = readDevices();
+  m.list = m.list.filter(x => x.prefix !== prefix);
+  if (m.last === prefix) m.last = m.list[0] ? m.list[0].prefix : "";
+  writeDevices(m);
   document.getElementById("brokerUrl").value = "";
   document.getElementById("broodPrefix").value = "";
   document.getElementById("brokerUser").value = "";
   document.getElementById("brokerPass").value = "";
   document.getElementById("rememberCreds").checked = false;
-  document.getElementById("btnClearSaved").style.display = "none";
-  showToast("Paramètres enregistrés effacés du navigateur", "info");
+  refreshDeviceUi("");
+  showToast("Couveuse supprimée de ce navigateur", "info");
 }
 
 function showToast(message, type = "info", durationMs = 1800) {
@@ -1870,8 +1960,7 @@ function handleBrokerConnect(event) {
       if (remember) {
         saveSettingsToBrowser(activeBrokerUrl, activePrefix, activeMqttUser, activeMqttPass);
       } else {
-        try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
-        document.getElementById("btnClearSaved").style.display = "none";
+        // non mémorisée : la liste des couveuses déjà enregistrées reste inchangée
       }
 
       btnEl.disabled = false;
@@ -2060,7 +2149,7 @@ window.addEventListener("load", loadSavedSettings);
     });
   }
 
-  // Même format que les appli : {"broker":"wss://...","prefix":"...","user":"...","pass":"..."}
+  // Même format que les appli : {"broker":"wss://...","prefix":"...","user":"...","pass":"...","name":"..."}
   function parseQr(text) {
     var t = String(text).trim(), o = null;
     if (t.charAt(0) === "{") {
@@ -2074,7 +2163,7 @@ window.addEventListener("load", loadSavedSettings);
       if (o.host) return { error: "Ce QR est destiné à la couveuse (ESP32), pas à l'accès distant." };
       return { error: "QR sans adresse de broker." };
     }
-    return { fields: { brokerUrl: o.broker || o.url, broodPrefix: o.prefix, brokerUser: o.user, brokerPass: o.pass } };
+    return { fields: { brokerUrl: o.broker || o.url, broodPrefix: o.prefix, brokerUser: o.user, brokerPass: o.pass }, name: o.name || "" };
   }
   window.__parseConnectionQr = parseQr;
 
@@ -2101,8 +2190,13 @@ window.addEventListener("load", loadSavedSettings);
     var r = parseQr(text);
     if (r.error) { if (r.error !== lastMsg) { lastMsg = r.error; setStatus(r.error, true); } return false; }
     var n = applyFields(r.fields);
+    // mémorise le nom du QR et coche « Enregistrer » : la couveuse sera ajoutée à la liste à la connexion
+    window.__pendingDevice = { prefix: r.fields.broodPrefix || "", name: r.name };
+    var rem = document.getElementById("rememberCreds"); if (rem) rem.checked = true;
+    if (typeof refreshDeviceUi === "function") refreshDeviceUi(r.fields.broodPrefix || "");
     close();
-    note.textContent = n + " champ(s) rempli(s)" + (r.fields.brokerPass ? "" : " : saisissez le mot de passe") + ".";
+    note.textContent = n + " champ(s) rempli(s)" + (r.fields.brokerPass ? "" : " : saisissez le mot de passe")
+      + ". Elle sera mémorisée à la connexion (décochez « Enregistrer » sinon).";
     var next = r.fields.brokerPass ? document.getElementById("btnConnectBroker") : document.getElementById("brokerPass");
     if (next) { try { next.focus(); } catch (e) {} }
     return true;
@@ -2142,26 +2236,44 @@ window.addEventListener("load", loadSavedSettings);
     }
   }
 
+  // Photo : plusieurs échelles (un QR petit dans une grande photo disparaît si on la réduit trop)
+  function decodePhoto(img) {
+    var W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+    var plans = [[2600, false], [1800, false], [1200, false], [2600, true]];
+    for (var i = 0; i < plans.length; i++) {
+      var maxDim = plans[i][0], crop = plans[i][1];
+      var sx = crop ? W * 0.225 : 0, sy = crop ? H * 0.225 : 0, sw = crop ? W * 0.55 : W, sh = crop ? H * 0.55 : H;
+      var sc = Math.min(1, maxDim / Math.max(sw, sh));
+      canvas.width = Math.max(1, Math.round(sw * sc)); canvas.height = Math.max(1, Math.round(sh * sc));
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+      var d = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      var code = window.jsQR(d.data, d.width, d.height, { inversionAttempts: "attemptBoth" });
+      if (code && code.data) return code;
+    }
+    return null;
+  }
+
   document.getElementById("btnScanQr").addEventListener("click", openScanner);
   document.getElementById("qrClose").addEventListener("click", close);
 
   // Secours : photo du QR (marche aussi sans accès caméra en direct)
-  document.getElementById("qrPhoto").addEventListener("change", async function (ev) {
-    var file = ev.target.files && ev.target.files[0]; ev.target.value = "";
+  var photoInput = document.getElementById("qrPhoto");
+  photoInput.addEventListener("change", async function (ev) {
+    var file = ev.target.files && ev.target.files[0];
     if (!file) return;
-    try { await loadJsQR(); } catch (e) { setStatus("Lecteur QR indisponible (connexion internet ?).", true); return; }
+    try { await loadJsQR(); } catch (e) { setStatus("Lecteur QR indisponible (connexion internet ?).", true); photoInput.value = ""; return; }
     setStatus("Analyse de la photo...");
     var url = URL.createObjectURL(file), img = new Image();
     img.onload = function () {
-      var sc = Math.min(1, 1400 / Math.max(img.width, img.height));
-      canvas.width = Math.round(img.width * sc); canvas.height = Math.round(img.height * sc);
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height); URL.revokeObjectURL(url);
-      var d = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      var code = window.jsQR(d.data, d.width, d.height, { inversionAttempts: "attemptBoth" });
-      if (!code || !code.data) setStatus("Aucun QR code détecté sur la photo. Rapprochez-vous et réessayez.", true);
-      else if (!handle(code.data)) { /* message déjà affiché */ }
+      setTimeout(function () {   // laisse l'écran afficher « Analyse... » avant le calcul
+        var code = null;
+        try { code = decodePhoto(img); } catch (e) { console.warn(e); }
+        URL.revokeObjectURL(url); photoInput.value = "";
+        if (!code) setStatus("Aucun QR code détecté. Cadrez le QR de près, bien net et bien éclairé, puis réessayez.", true);
+        else handle(code.data);
+      }, 30);
     };
-    img.onerror = function () { setStatus("Photo illisible.", true); };
+    img.onerror = function () { URL.revokeObjectURL(url); photoInput.value = ""; setStatus("Photo illisible.", true); };
     img.src = url;
   });
   document.addEventListener("visibilitychange", function () { if (document.hidden) stop(); });
