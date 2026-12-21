@@ -1948,9 +1948,9 @@ function handleBrokerConnect(event) {
     return;
   }
   if (!prefixInput) {
-    errEl.innerText = "Veuillez renseigner le nom / préfixe de la couveuse.";
-    return;
-  }
+  errEl.innerText = "Veuillez renseigner le préfixe MQTT de la couveuse.";
+  return;
+}
 
   errEl.innerText = "";
   btnEl.disabled = true;
@@ -1998,10 +1998,11 @@ function handleBrokerConnect(event) {
         // non mémorisée : la liste des couveuses déjà enregistrées reste inchangée
       }
       updateHeaderIdentity();
+      window.__pendingDevice = null;
 
       btnEl.disabled = false;
       btnEl.innerText = "Se connecter au Dashboard";
-      document.getElementById("headerPrefixBadge").innerText = `(${activePrefix})`;
+      //document.getElementById("headerPrefixBadge").innerText = `(${activePrefix})`;
       document.getElementById("loginScreen").style.display = "none";
       document.getElementById("dashboardRoot").style.display = "block";
     }
@@ -2129,9 +2130,10 @@ function logoutPortal() {
   cachedProfiles = [];
   lastSelectedProfile = "";
   lastDashboardSnapshot = {};
+  window.__pendingDevice = null;
 
   document.getElementById("loginError").innerText = "";
-  document.getElementById("headerPrefixBadge").innerText = "";
+  //document.getElementById("headerPrefixBadge").innerText = "";
   document.getElementById("dashboardRoot").style.display = "none";
   document.getElementById("loginScreen").style.display = "flex";
 
