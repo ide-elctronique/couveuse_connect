@@ -726,13 +726,13 @@
     </div>
 
     <div class="login-group">
-      <label for="broodName">Nom de la couveuse <span style="font-weight:normal;color:#94a3b8;">(optionnel)</span></label>
-      <input id="broodName" type="text" placeholder="ex: couveuse garage" autocomplete="off">
+      <label for="broodName">Nom de la couveuse <span style="font-weight: normal; color: #64748b;">(affiché, facultatif)</span></label>
+      <input id="broodName" type="text" placeholder="ex: couveuse garage" autocomplete="off" maxlength="40">
     </div>
 
     <div class="login-group">
-      <label for="broodPrefix">Préfixe MQTT (identifiant unique)</label>
-      <input id="broodPrefix" type="text" placeholder="ex: couveuse_yy" autocomplete="off" required>
+      <label for="broodPrefix">Identifiant couveuse (préfixe MQTT)</label>
+      <input id="broodPrefix" type="text" placeholder="ex: couveuse_01" autocomplete="off" required>
     </div>
 
     <div class="login-group">
@@ -765,8 +765,8 @@
 
   <div class="header">
     <div>
-      <h1>🥚 Visualisation Couveuse <span id="headerNameBadge" style="font-size: 16px; font-weight: bold; color: #0d9488;"></span></h1>
-      <div id="headerMeta" class="header-subtitle">Supervision Couveuse temps réel</div>
+      <h1>🥚 Visualisation Couveuse <span id="headerPrefixBadge" style="font-size: 14px; font-weight: normal; color: #0d9488;"></span></h1>
+      <div class="header-subtitle">Supervision Couveuse temps réel</div>
     </div>
     <div class="header-right">
       <div id="connection" class="connection">
@@ -1165,28 +1165,7 @@ let statusTimeoutId = null;
 let profilesTimeoutId = null;
 let lastDashboardSnapshot = {};
 
-function formatHeaderIdentity(name, prefix) {
-  const cleanName = (name || "").trim();
-  const cleanPrefix = (prefix || "").trim();
-  if (cleanName && cleanName !== cleanPrefix) {
-    return {
-      titleSuffix: `— ${cleanName}`,
-      metaText: `Nom : ${cleanName} · Préfixe MQTT : ${cleanPrefix}`
-    };
-  }
-  return {
-    titleSuffix: cleanPrefix ? `(${cleanPrefix})` : "",
-    metaText: `Préfixe MQTT : ${cleanPrefix}`
-  };
-}
 
-function updateHeaderIdentity() {
-  const info = formatHeaderIdentity(activeName, activePrefix);
-  const badge = document.getElementById("headerNameBadge");
-  const meta  = document.getElementById("headerMeta");
-  if (badge) badge.innerText = info.titleSuffix;
-  if (meta)  meta.innerText = info.metaText;
-}
 
 function updateDirectRegControls(directActive, broodActive) {
   const badge = document.getElementById("directRegBadge");
@@ -1311,8 +1290,8 @@ function writeDevices(m) {
 
 function fillFieldsFromDevice(d) {
   document.getElementById("brokerUrl").value   = d.url   || "";
-  document.getElementById("broodName").value   = (d.name && d.name !== d.prefix) ? d.name : "";
   document.getElementById("broodPrefix").value = d.prefix || "";
+  document.getElementById("broodName").value   = (d.name && d.name !== d.prefix) ? d.name : "";
   document.getElementById("brokerUser").value  = d.user  || "";
   document.getElementById("brokerPass").value  = d.pass  || "";
 }
@@ -1347,8 +1326,8 @@ function onDeviceSelect() {
     document.getElementById("rememberCreds").checked = true;
   } else {
     // nouvelle couveuse : on garde l'adresse du broker, on vide le reste
-    document.getElementById("broodName").value = "";
     document.getElementById("broodPrefix").value = "";
+    document.getElementById("broodName").value = "";
     document.getElementById("brokerUser").value = "";
     document.getElementById("brokerPass").value = "";
   }
@@ -1364,17 +1343,12 @@ function loadSavedSettings() {
   refreshDeviceUi(d.prefix);
 }
 
-function saveSettingsToBrowser(url, prefix, user, pass, name) {
+function saveSettingsToBrowser(url, prefix, user, pass) {
   try {
     const m = readDevices();
-    const pend = window.__pendingDevice;
     const i = m.list.findIndex(x => x.prefix === prefix);
-    const prevName = i >= 0 ? m.list[i].name : "";
-    const resolvedName = (name && name.trim())
-      || (pend && pend.prefix === prefix && pend.name ? pend.name.trim() : "")
-      || prevName
-      || prefix;
-    const dev = { name: resolvedName, url, prefix, user, pass };
+    const name = document.getElementById("broodName").value.trim() || prefix;
+    const dev = { name, url, prefix, user, pass };
     if (i >= 0) m.list[i] = dev; else m.list.push(dev);
     m.last = prefix;
     writeDevices(m);
@@ -1392,13 +1366,30 @@ function clearSavedSettings() {
   if (m.last === prefix) m.last = m.list[0] ? m.list[0].prefix : "";
   writeDevices(m);
   document.getElementById("brokerUrl").value = "";
-  document.getElementById("broodName").value = "";
   document.getElementById("broodPrefix").value = "";
+  document.getElementById("broodName").value = "";
   document.getElementById("brokerUser").value = "";
   document.getElementById("brokerPass").value = "";
   document.getElementById("rememberCreds").checked = false;
   refreshDeviceUi("");
   showToast("Couveuse supprimée de ce navigateur", "info");
+}
+
+// En-tête du dashboard : nom de la couveuse (en gras) + identifiant MQTT (préfixe)
+function setHeaderBadge(name, prefix) {
+  const badge = document.getElementById("headerPrefixBadge");
+  badge.textContent = "";
+  if (!prefix) { document.title = "Visualisation Couveuse"; return; }
+  if (name && name !== prefix) {
+    const n = document.createElement("strong");
+    n.textContent = name;
+    badge.appendChild(n);
+    badge.appendChild(document.createTextNode(" (" + prefix + ")"));
+    document.title = name + " - Visualisation Couveuse";
+  } else {
+    badge.textContent = "(" + prefix + ")";
+    document.title = prefix + " - Visualisation Couveuse";
+  }
 }
 
 function showToast(message, type = "info", durationMs = 1800) {
@@ -1935,8 +1926,8 @@ function handleBrokerConnect(event) {
   event.preventDefault();
 
   const urlInput    = document.getElementById("brokerUrl").value.trim();
-  const nameInput = document.getElementById("broodName").value.trim();
   const prefixInput = document.getElementById("broodPrefix").value.trim().replace(/^\/+|\/+$/g, "");
+  const nameInput   = document.getElementById("broodName").value.trim();
   const userInput   = document.getElementById("brokerUser").value.trim();
   const passInput   = document.getElementById("brokerPass").value;
   const remember    = document.getElementById("rememberCreds").checked;
@@ -1948,17 +1939,17 @@ function handleBrokerConnect(event) {
     return;
   }
   if (!prefixInput) {
-  errEl.innerText = "Veuillez renseigner le préfixe MQTT de la couveuse.";
-  return;
-}
+    errEl.innerText = "Veuillez renseigner l'identifiant (préfixe) de la couveuse.";
+    return;
+  }
 
   errEl.innerText = "";
   btnEl.disabled = true;
   btnEl.innerText = "Connexion au broker WSS...";
 
   activeBrokerUrl = urlInput;
-  activeName = nameInput || (window.__pendingDevice && window.__pendingDevice.prefix === prefixInput ? (window.__pendingDevice.name || "") : "");
   activePrefix    = prefixInput;
+  activeName      = nameInput;
   activeMqttUser  = userInput;
   activeMqttPass  = passInput;
 
@@ -1993,16 +1984,14 @@ function handleBrokerConnect(event) {
     if (!initialOpenDone) {
       initialOpenDone = true;
       if (remember) {
-      saveSettingsToBrowser(activeBrokerUrl, activePrefix, activeMqttUser, activeMqttPass, activeName);
+        saveSettingsToBrowser(activeBrokerUrl, activePrefix, activeMqttUser, activeMqttPass);
       } else {
         // non mémorisée : la liste des couveuses déjà enregistrées reste inchangée
       }
-      updateHeaderIdentity();
-      window.__pendingDevice = null;
 
       btnEl.disabled = false;
       btnEl.innerText = "Se connecter au Dashboard";
-      //document.getElementById("headerPrefixBadge").innerText = `(${activePrefix})`;
+      setHeaderBadge(activeName, activePrefix);
       document.getElementById("loginScreen").style.display = "none";
       document.getElementById("dashboardRoot").style.display = "block";
     }
@@ -2120,8 +2109,8 @@ function logoutPortal() {
   }
 
   activeBrokerUrl = "";
-  activeName = "";
   activePrefix    = "";
+  activeName      = "";
   activeMqttUser  = "";
   activeMqttPass  = "";
   isBroodRunning  = false;
@@ -2130,17 +2119,11 @@ function logoutPortal() {
   cachedProfiles = [];
   lastSelectedProfile = "";
   lastDashboardSnapshot = {};
-  window.__pendingDevice = null;
 
   document.getElementById("loginError").innerText = "";
-  //document.getElementById("headerPrefixBadge").innerText = "";
+  setHeaderBadge("", "");
   document.getElementById("dashboardRoot").style.display = "none";
   document.getElementById("loginScreen").style.display = "flex";
-
-  const badge = document.getElementById("headerNameBadge");
-  const meta  = document.getElementById("headerMeta");
-  if (badge) badge.innerText = "";
-  if (meta)  meta.innerText = "Supervision Couveuse temps réel";
 
   const select = document.getElementById("profileSelect");
   if (select) {
@@ -2207,7 +2190,7 @@ window.addEventListener("load", loadSavedSettings);
       if (o.host) return { error: "Ce QR est destiné à la couveuse (ESP32), pas à l'accès distant." };
       return { error: "QR sans adresse de broker." };
     }
-    return { fields: { brokerUrl: o.broker || o.url, broodPrefix: o.prefix, brokerUser: o.user, brokerPass: o.pass }, name: o.name || "" };
+    return { fields: { brokerUrl: o.broker || o.url, broodPrefix: o.prefix, brokerUser: o.user, brokerPass: o.pass, broodName: o.name }, name: o.name || "" };
   }
   window.__parseConnectionQr = parseQr;
 
@@ -2233,14 +2216,10 @@ window.addEventListener("load", loadSavedSettings);
   function handle(text) {
     var r = parseQr(text);
     if (r.error) { if (r.error !== lastMsg) { lastMsg = r.error; setStatus(r.error, true); } return false; }
+    var nm = document.getElementById("broodName"); if (nm) nm.value = "";   // évite de garder le nom d'une autre couveuse
     var n = applyFields(r.fields);
     // mémorise le nom du QR et coche « Enregistrer » : la couveuse sera ajoutée à la liste à la connexion
-    //window.__pendingDevice = { prefix: r.fields.broodPrefix || "", name: r.name };
-
-    var nameEl = document.getElementById("broodName");
-    if (nameEl) nameEl.value = r.name || "";
     window.__pendingDevice = { prefix: r.fields.broodPrefix || "", name: r.name };
-
     var rem = document.getElementById("rememberCreds"); if (rem) rem.checked = true;
     if (typeof refreshDeviceUi === "function") refreshDeviceUi(r.fields.broodPrefix || "");
     close();
